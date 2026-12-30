@@ -1219,7 +1219,7 @@ function worldMaterial(opts){
    'vec4 tex=texture2D(map,uv);'+
    '\n#ifdef ALPHATEST\n if(tex.a<0.45)discard;\n#endif\n'+
    'vec3 light=max(dayTint*vLight.x,warmTint*vLight.y);'+
-   'light=max(light,vec3(0.04));'+
+   'light=max(light,vec3(0.15));'+
    'vec3 col=tex.rgb*vColor*light;'+
    'float f=smoothstep(fogNear,fogFar,vFog);'+
    'col=mix(col,fogColor,f);'+
@@ -1270,12 +1270,12 @@ const starGeo=new THREE.BufferGeometry();{const p=[];const R=mulberry(42);
 const starMat=new THREE.PointsMaterial({color:0xffffff,size:1.7,sizeAttenuation:false,transparent:true,opacity:0,fog:false,depthWrite:false});
 const stars=new THREE.Points(starGeo,starMat);stars.frustumCulled=false;scene.add(stars);
 const clouds=new THREE.Group();scene.add(clouds);
-const cloudMat=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.72});
+const cloudMat=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.5,depthWrite:false});
 {const R=mulberry(99);for(let i=0;i<30;i++){const g=new THREE.Group();
  const n=2+Math.floor(R()*4);
- for(let j=0;j<n;j++){const m=new THREE.Mesh(new THREE.BoxGeometry(6+R()*10,1.1,4+R()*5),cloudMat);
+ for(let j=0;j<n;j++){const m=new THREE.Mesh(new THREE.BoxGeometry(4+R()*6,.8,3+R()*3.5),cloudMat);
   m.position.set(j*5.2-R()*2.5,R()*.7,R()*4-2);g.add(m);}
- g.position.set(R()*260-130,53+R()*6,R()*260-130);clouds.add(g);}}
+ g.position.set(R()*260-130,58+R()*5,R()*260-130);clouds.add(g);}}
 const highlight=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004,1.004,1.004)),
  new THREE.LineBasicMaterial({color:0x111111,transparent:true,opacity:.78}));
 highlight.visible=false;scene.add(highlight);
@@ -1749,13 +1749,18 @@ function buildChunkMesh(c){
    continue;
   }
   if(shape==='campfire'||t===T.CAMPFIRE){
-   pushBox(A,x+.5,y+.1,z+.5,.9,.2,.9,0x4a3a28);
-   pushBox(A,x+.5,y+.24,z+.5,.95,.14,.24,0x6b5133);
-   pushBox(A,x+.5,y+.24,z+.5,.24,.14,.95,0x5d452a);
-   if(t===T.CAMPFIRE){pushBox(FL,x+.5,y+.48,z+.5,.42,.42,.42,0xff8c1e);
-    pushBox(FL,x+.5,y+.72,z+.5,.24,.3,.24,0xffd23c);}
-   else{pushBox(A,x+.5,y+.48,z+.5,.42,.42,.42,0x3aa8c8,1.2);
-    pushBox(A,x+.5,y+.72,z+.5,.24,.3,.24,0x9fe8f5,1.2);}
+   /* fogueira: pedrinhas em volta, troncos cruzados, chama pequena */
+   for(const[ox,oz]of[[.14,.14],[.5,.1],[.86,.14],[.1,.5],[.9,.5],[.14,.86],[.5,.9],[.86,.86]])
+    pushBox(A,x+ox,y+.08,z+oz,.2,.16,.2,0x7d7d84);
+   pushBox(A,x+.5,y+.06,z+.5,.7,.1,.7,0x3a2c1e);
+   pushBox(A,x+.5,y+.2,z+.5,.85,.16,.2,0x6b5133);
+   pushBox(A,x+.5,y+.2,z+.5,.2,.16,.85,0x5d452a);
+   pushBox(A,x+.5,y+.3,z+.5,.6,.13,.17,0x7a5c38);
+   if(t===T.CAMPFIRE){pushBox(FL,x+.5,y+.44,z+.5,.3,.34,.3,0xff8c1e);
+    pushBox(FL,x+.5,y+.64,z+.5,.17,.26,.17,0xffd23c);
+    pushBox(FL,x+.5,y+.8,z+.5,.09,.16,.09,0xfff0b0);}
+   else{pushBox(A,x+.5,y+.44,z+.5,.3,.34,.3,0x3aa8c8,1.2);
+    pushBox(A,x+.5,y+.64,z+.5,.17,.26,.17,0x9fe8f5,1.2);}
    continue;
   }
   if(t===T.BELL){
@@ -6219,8 +6224,8 @@ updateMobs=function(dt,t){
    }}
   // escuridão da caverna / noite nos bichos (tocha e lanterna clareiam)
   const surf=columnInfo(Math.floor(p.x),Math.floor(p.z)).h;
-  let f=p.y>=surf-1?1:Math.max(.16,1-(surf-1-p.y)/7);
-  if(isNight())f=Math.min(f,.62);
+  let f=p.y>=surf-1?1:Math.max(.42,1-(surf-1-p.y)/9);
+  if(isNight())f=Math.min(f,.8);
   if(f<.9){
    for(const tk of torchSet){
     const q=tk.split(','),ddx=p.x-(+q[0]+.5),ddy=p.y-(+q[1]),ddz=p.z-(+q[2]+.5);
@@ -9047,7 +9052,7 @@ makeMob=function(kind,x,z){
  const g=new THREE.Group();let legs=[],head=null;
  const box=(w,h,d,col,px,py,pz)=>{
   const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),
-   new THREE.MeshLambertMaterial({color:col}));
+   new THREE.MeshBasicMaterial({color:col}));
   mesh.position.set(px,py,pz);g.add(mesh);return mesh;
  };
  if(kind==='frog'){
@@ -9149,7 +9154,7 @@ interactMob=function(m,held){
    m.woolColor=dye.wool;
    m.g.traverse(o=>{if(o.isMesh&&o.userData.baseCol!==undefined&&
      [0xf5f5f5,0xe8e8e8].includes(o.userData.baseCol)){
-     o.material=new THREE.MeshLambertMaterial({color:BLOCKS[dye.wool].col});
+     o.material=new THREE.MeshBasicMaterial({color:BLOCKS[dye.wool].col});
      o.userData.baseCol=BLOCKS[dye.wool].col;}});
    toast('🐑 Ovelha tingida! A lã dela agora é colorida.');
    return true;
@@ -10361,7 +10366,7 @@ function skinTexture(kind,size){
  if(kind==='zombie'||kind==='villager'||kind==='witch')
   fill(headR.top[0],headR.top[1],headR.top[2],headR.top[3],L.hair);
  const tx=new THREE.CanvasTexture(cv);
- tx.magFilter=THREE.NearestFilter;tx.generateMipmaps=false;
+ tx.magFilter=THREE.NearestFilter;tx.minFilter=THREE.NearestFilter;tx.generateMipmaps=false;
  if(THREE.SRGBColorSpace)tx.colorSpace=THREE.SRGBColorSpace;
  skinTexCache[key]=tx;
  return tx;
@@ -10724,6 +10729,186 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.__v11={MOB_DIMS,SKIN_REGION,regionRect,limbSwing,posGainPan,
  jumpHeight:(8.06*8.06)/(2*26),rebuildHumanoid,pivotize};
+})();
+
+
+/* ================= v12: conserto visual das fotos do Adao (2026-12-30) =================
+   - Mobs pretos: a skin 64x64 tinha generateMipmaps=false com o filtro
+     padrao (que exige mipmap) = textura incompleta = preto no WebGL.
+     Corrigido o minFilter; sapo/panda/allay e a la tingida usavam
+     MeshLambertMaterial sem luz na cena (tambem preto) -> MeshBasic.
+     O objeto preto voando era o allay; o animal preto, panda/sapo.
+   - Mao/item igual Minecraft, elitro com fisica de planagem e foguete
+     impulsionando na direcao do olhar, nuvens mais leves, ambiente
+     menos preto em caverna/buraco e fogueira refeita. */
+(function(){
+'use strict';
+/* ---------- auditoria de mobs: nenhum material preto/sem luz ---------- */
+function auditMobMaterials(m){
+ if(!m||!m.g)return;
+ m.g.traverse(o=>{
+  if(!o.isMesh)return;
+  const mats=Array.isArray(o.material)?o.material:[o.material];
+  mats.forEach((mat,i)=>{
+   if(!mat)return;
+   if(mat.isMeshLambertMaterial||mat.isMeshPhongMaterial||
+      mat.isMeshStandardMaterial){
+    const nm=new THREE.MeshBasicMaterial({color:mat.color?mat.color.getHex():0xffffff,
+     map:mat.map||null,transparent:!!mat.transparent,opacity:mat.opacity});
+    if(Array.isArray(o.material))o.material[i]=nm;else o.material=nm;
+    mat=nm;
+   }
+   if(mat.map){mat.map.minFilter=THREE.NearestFilter;
+    mat.map.magFilter=THREE.NearestFilter;mat.map.needsUpdate=true;}
+  });
+  if(o.userData.baseCol===0&&o.material&&o.material.color&&!o.material.map)
+   o.userData.baseCol=o.material.color.getHex()||0xffffff;
+ });
+}
+const _makeMobV12=makeMob;
+makeMob=function(kind,x,z){
+ const m=_makeMobV12(kind,x,z);
+ if(m)auditMobMaterials(m);
+ return m;
+};
+mobs.forEach(auditMobMaterials);
+
+/* ---------- mao/item na tela igual Minecraft ---------- */
+let bobPhase=0,equipT=1,lastHeldId=-2,glideRoll=0,boostT=0;
+heldView.style.cssText='position:fixed;right:max(20px,5vw);'+
+ 'bottom:calc(84px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));'+
+ 'width:104px;height:104px;z-index:9;pointer-events:none;'+
+ 'image-rendering:pixelated;transform-origin:78% 88%;'+
+ 'filter:drop-shadow(-3px 0 0 rgba(0,0,0,.28)) drop-shadow(0 4px 0 rgba(0,0,0,.22)) '+
+ 'drop-shadow(6px 10px 8px rgba(0,0,0,.4))';
+handView.style.cssText='position:fixed;right:max(30px,6.5vw);'+
+ 'bottom:calc(70px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));'+
+ 'width:46px;height:118px;z-index:8;pointer-events:none;opacity:0;'+
+ 'background:linear-gradient(90deg,#b9825a 0 18%,#d8a878 18% 78%,#c08d5e 78% 100%);'+
+ 'border:3px solid rgba(0,0,0,.4);border-top:none;border-radius:6px 6px 0 0;'+
+ 'box-shadow:inset 0 34px 0 #2e8f8a,inset 0 38px 0 rgba(0,0,0,.35);'+
+ 'transform-origin:50% 100%';
+const shieldEl=document.getElementById('shieldView');
+if(shieldEl)shieldEl.style.cssText='position:fixed;left:max(16px,4vw);'+
+ 'bottom:calc(84px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));'+
+ 'width:86px;height:86px;z-index:8;pointer-events:none;image-rendering:pixelated;'+
+ 'filter:drop-shadow(5px 8px 7px rgba(0,0,0,.45));transition:transform .16s ease,opacity .16s ease;opacity:0';
+updateSwing=function(dt){
+ swingCd=Math.max(0,swingCd-dt);
+ const playing=G.state==='playing';
+ const st=selectedStack(),id=st?st.t:0;
+ if(id!==lastHeldId){lastHeldId=id;equipT=0;}
+ equipT=Math.min(1,equipT+dt*4.2);
+ const equipDip=(1-equipT)*(1-equipT)*64;
+ const speedH=Math.hypot(player.vel.x,player.vel.z);
+ if(player.onGround&&speedH>.4)bobPhase+=dt*speedH*1.55;
+ const bobA=player.onGround?Math.min(1,speedH/4.3):0;
+ const bobX=Math.sin(bobPhase)*7*bobA,bobY=Math.abs(Math.cos(bobPhase))*6*bobA;
+ let swing=0;
+ if(swingT>0){
+  swingT+=dt/.26;
+  if(swingT>=1)swingT=0;else swing=Math.sin(swingT*Math.PI);
+ }
+ const ang=-14-swing*62,tx=bobX-swing*30,ty=bobY+equipDip+swing*14;
+ heldView.style.opacity=(id&&playing)?'1':'0';
+ heldView.style.transform='perspective(420px) rotateY(-20deg) rotateX(9deg) '+
+  'rotate('+ang+'deg) translate('+tx+'px,'+ty+'px)';
+ handView.style.opacity=playing?'1':'0';
+ handView.style.transform='perspective(420px) rotateY(-16deg) '+
+  'rotate('+(-24-swing*52)+'deg) translate('+(bobX*.7-swing*22)+'px,'+
+  (bobY*.7+equipDip*.55+swing*10)+'px)';
+ if(shieldEl){
+  const hasShield=G.offhand&&G.offhand.t===IT.SHIELD;
+  shieldEl.style.opacity=(hasShield&&playing)?'1':'0';
+  shieldEl.style.transform=G.shieldUp?
+   'perspective(420px) rotateY(14deg) translate(46px,-34px) scale(1.28)':
+   'perspective(420px) rotateY(18deg) rotate(10deg) translate(0,'+(bobY*.6)+'px)';
+ }
+};
+
+/* ---------- elitro: planagem de verdade + foguete ---------- */
+function glideStep(dt){
+ /* fisica simples estilo Minecraft: mergulhar ganha velocidade,
+    subir perde e estola, virar inclina (banking) */
+ const d=lookDir();
+ const speed=Math.hypot(player.vel.x,player.vel.y,player.vel.z);
+ const pitch=player.pitch; /* + olhando pra cima */
+ const targetSpeed=Math.max(9,Math.min(38,16-pitch*26));
+ const cur=new THREE.Vector3(player.vel.x,player.vel.y,player.vel.z);
+ const want=d.clone().multiplyScalar(Math.max(speed,targetSpeed*.92));
+ /* gravidade vira velocidade pra frente ao mergulhar */
+ want.y-=1.6;
+ cur.lerp(want,Math.min(1,dt*(boostT>0?3.2:1.7)));
+ /* arrasto: nao acelera infinito */
+ const sp=cur.length(),maxSp=boostT>0?44:38;
+ if(sp>maxSp)cur.multiplyScalar(maxSp/sp);
+ player.vel.set(cur.x,cur.y,cur.z);
+ if(boostT>0){
+  boostT-=dt;
+  if(Math.random()<dt*60)
+   burst(Math.floor(player.pos.x),Math.floor(player.pos.y+.6),
+    Math.floor(player.pos.z),0xffc63e,2);
+ }
+ if(Math.random()<dt*22)
+  burst(Math.floor(player.pos.x),Math.floor(player.pos.y+1),
+   Math.floor(player.pos.z),0xd8e6f5,1);
+ return speed;
+}
+const _updatePlayerV12=updatePlayer;
+updatePlayer=function(dt){
+ const gliding=G.gliding&&!player.fly&&G.state==='playing';
+ let speed=0;
+ if(gliding){
+  if(player.onGround||inWater()){G.gliding=false;boostT=0;}
+  else speed=glideStep(dt);
+ }
+ _updatePlayerV12(dt);
+ if(G.gliding&&!player.fly&&G.state==='playing'){
+  /* banking: inclina a camera ao virar, FOV abre com a velocidade */
+  const d=lookDir(),hl=Math.hypot(d.x,d.z)||1;
+  const side=(player.vel.x*(-d.z/hl)+player.vel.z*(d.x/hl));
+  const wantRoll=Math.max(-.5,Math.min(.5,-side*.045));
+  glideRoll+=(wantRoll-glideRoll)*Math.min(1,dt*5);
+  camera.rotation.z+=glideRoll;
+  const fovBoost=Math.max(0,Math.min(14,(speed-14)*.55));
+  if(Math.abs(camera.fov-(SETTINGS.fov+fovBoost))>.1&&!G.spyglass){
+   camera.fov+=(SETTINGS.fov+fovBoost-camera.fov)*Math.min(1,dt*4);
+   camera.updateProjectionMatrix();
+  }
+  if(player.onGround||inWater()){G.gliding=false;boostT=0;glideRoll=0;}
+ }else glideRoll*=.8;
+};
+const _doPlaceV12=doPlace;
+doPlace=function(){
+ const held=heldType();
+ if(held===IT.FIREWORK&&G.gliding&&!player.fly){
+  consumeSelected(1);
+  boostT=1.15;
+  const d=lookDir();
+  player.vel.x+=d.x*13;player.vel.y+=d.y*13+2.2;player.vel.z+=d.z*13;
+  noiseBurst(.45,3600,.12);tone(520,.5,'sawtooth',.05,900);
+  for(let i=0;i<14;i++)
+   burst(Math.floor(player.pos.x),Math.floor(player.pos.y+.6),
+    Math.floor(player.pos.z),[0xffc63e,0xe23b2e,0x5ec8ff][i%3],2);
+  toast('🎆 Foguete impulsionando o élitro!');
+  refreshHotbar();return;
+ }
+ return _doPlaceV12();
+};
+/* abrir o elitro com Espaco caindo, se estiver na mao ou equipado */
+addEventListener('keydown',e=>{
+ if(e.code!=='Space'||G.state!=='playing'||player.fly||player.onGround)return;
+ if(G.gliding)return;
+ const chest=G.armor&&G.armor[1]&&G.armor[1].t;
+ if(heldType()===IT.ELYTRA||chest===IT.ELYTRA){
+  G.gliding=true;toast('🕊️ Élitro aberto! Mergulhe pra ganhar velocidade.');
+ }
+});
+window.__v12={auditMobMaterials,glideStep,
+ mobMatsBasic:m=>{let ok=true;m.g.traverse(o=>{if(o.isMesh){
+  (Array.isArray(o.material)?o.material:[o.material]).forEach(mat=>{
+   if(mat&&(mat.isMeshLambertMaterial||mat.isMeshPhongMaterial))ok=false;});}});
+  return ok;}};
 })();
 
 /* ---------- Início: mundo aleatório atrás do menu ---------- */
