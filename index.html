@@ -10237,6 +10237,495 @@ window.__v8={hurtMob,mobCollides,mobSupportY,moveMobHorizontal,
  window.__v9={autoSave,hideLoading};
 })();
 
+
+/* ================= v11: formato dos mobs igual Minecraft + som posicional =================
+   Especificacao do Adao (2026-12-30):
+   - Humanoide de caixas nas medidas do Minecraft (pixels/16 de bloco):
+     cabeca 8x8x8, corpo 8x12x4, bracos 4x12x4, pernas 4x12x4.
+   - Textura 64x64 estilo skin: cada parte tem seu lugar certo no arquivo
+     (cabeca 0,0 / corpo 16,16 / braco dir 40,16 / perna dir 4,16 /
+      perna esq 20,48 / braco esq 32,48) e o UV de cada caixa aponta
+     para a sua regiao, sem esticar.
+   - Pivo no ombro e no quadril: braco/perna giram pela junta, nunca
+     pelo centro da caixa.
+   - Andar: braco direito pra frente junto com a perna esquerda.
+   - Olhar pro jogador: so a cabeca gira; o corpo vira suave depois.
+   - Hitbox AABB separada do modelo (zumbi 0.6 x 1.95 etc.).
+   - Som posicional: volume e lado (pan) por distancia e direcao.
+   O resto da lista ja existia e foi conferido: colisao AABB do jogador
+   (0.6 x 1.8), gravidade 26 com pulo 8.06 = 1.25 bloco, terreno por
+   ruido suave com semente (fbm) e arvores/estruturas depois do terreno,
+   agua/lava sem colisao com tela azul ao mergulhar, luz de bloco BFS
+   com queda por distancia, salvar posicao/inventario/edicoes no
+   localStorage (agora tambem ao sair da pagina). */
+(function(){
+'use strict';
+const PX=1/16;
+/* ---------- hitboxes (largura x altura) nos valores do Minecraft ---------- */
+Object.assign(MOB_SIZE,{
+ zombie:[.6,1.95],skeleton:[.6,1.99],villager:[.6,1.95],witch:[.6,1.95],
+ creeper:[.6,1.7],enderman:[.6,2.9],golem:[1.4,2.7],pig:[.9,.9],
+ sheep:[.9,1.3],cow:[.9,1.4],chicken:[.4,.7],spider:[1.4,.9],
+ wolf:[.6,.85],horse:[1.3965,1.6],donkey:[1.3965,1.5],rabbit:[.4,.5],
+ fox:[.6,.7],turtle:[1.2,.4],squid:[.8,.8],bee:[.7,.6],cat:[.6,.7],
+ slime:[1.04,1.04],bat:[.5,.9],fish:[.5,.3],frog:[.5,.5],
+ panda:[1.3,1.25],allay:[.35,.6]});
+/* ---------- textura 64x64 estilo skin ---------- */
+const SKIN_REGION={head:[0,0],torso:[16,16],armR:[40,16],legR:[4,16],
+ legL:[20,48],armL:[32,48]};
+function regionRect(region,w,h,d){
+ const[u,v]=SKIN_REGION[region];
+ return{top:[u+d,v,w,d],bottom:[u+d+w,v,w,d],
+  sideL:[u,v+d,d,h],front:[u+d,v+d,w,h],
+  sideR:[u+d+w,v+d,d,h],back:[u+2*d+w,v+d,w,h]};
+}
+function skinUV(geometry,w,h,d,region,size){
+ /* w/h/d em pixels; size = lado da textura (64, ou 128 no golem) */
+ const k=size/64,R=regionRect(region,w,h,d);
+ const pos=geometry.attributes.position,nor=geometry.attributes.normal,
+       uv=geometry.attributes.uv;
+ for(let i=0;i<pos.count;i++){
+  const x=pos.getX(i)*16,y=pos.getY(i)*16,z=pos.getZ(i)*16;
+  const nx=nor.getX(i),ny=nor.getY(i),nz=nor.getZ(i);
+  let r,fu,fv;
+  if(nz>.5){r=R.front;fu=(x+w/2)/w;fv=(y+h/2)/h;}
+  else if(nz<-.5){r=R.back;fu=(-x+w/2)/w;fv=(y+h/2)/h;}
+  else if(nx>.5){r=R.sideR;fu=(-z+d/2)/d;fv=(y+h/2)/h;}
+  else if(nx<-.5){r=R.sideL;fu=(z+d/2)/d;fv=(y+h/2)/h;}
+  else if(ny>.5){r=R.top;fu=(x+w/2)/w;fv=(-z+d/2)/d;}
+  else{r=R.bottom;fu=(x+w/2)/w;fv=(z+d/2)/d;}
+  uv.setXY(i,(r[0]+fu*r[2])*k/size,1-(r[1]+(1-fv)*r[3])*k/size);
+ }
+ uv.needsUpdate=true;
+ return geometry;
+}
+const SKIN_LOOK={
+ zombie:{skin:'#5a8f4e',skin2:'#4c7a40',torso:'#2e7d6b',torso2:'#256655',
+  legs:'#3a4a8a',arms:'#5a8f4e',eyes:'#141414',mouth:'#2c4a26',hair:'#3d5c33'},
+ skeleton:{skin:'#d8d8d8',skin2:'#bdbdbd',torso:'#c9c9c9',torso2:'#8f8f8f',
+  legs:'#a8a8a8',arms:'#d8d8d8',eyes:'#222222',mouth:'#555555',hair:'#d8d8d8'},
+ villager:{skin:'#d8a878',skin2:'#c89468',torso:'#6b4a2f',torso2:'#54381f',
+  legs:'#4a3a28',arms:'#6b4a2f',eyes:'#2e7d32',mouth:'#8a5f3a',hair:'#3a3a3a'},
+ witch:{skin:'#d8a878',skin2:'#c89468',torso:'#4a2a6e',torso2:'#38204f',
+  legs:'#2c1a42',arms:'#4a2a6e',eyes:'#6a1e8a',mouth:'#8a5f3a',hair:'#2c1a42'},
+ enderman:{skin:'#1c1c26',skin2:'#16161e',torso:'#16161e',torso2:'#101018',
+  legs:'#12121a',arms:'#16161e',eyes:'#c86aff',mouth:'#101018',hair:'#1c1c26'},
+ golem:{skin:'#e2e2e2',skin2:'#c8c8c8',torso:'#d8d8d8',torso2:'#b8b8b8',
+  legs:'#bdbdbd',arms:'#c8c8c8',eyes:'#8a2a1e',mouth:'#9a9a9a',hair:'#e2e2e2'},
+ creeper:{skin:'#57b242',skin2:'#4da33a',torso:'#4da33a',torso2:'#3d8c2c',
+  legs:'#3d8c2c',arms:'#4da33a',eyes:'#141414',mouth:'#141414',hair:'#57b242'}
+};
+const skinTexCache={};
+function skinTexture(kind,size){
+ const key=kind+':'+size;
+ if(skinTexCache[key])return skinTexCache[key];
+ const L=SKIN_LOOK[kind],cv=document.createElement('canvas');
+ cv.width=cv.height=size;
+ const c=cv.getContext('2d'),k=size/64;
+ c.imageSmoothingEnabled=false;
+ let seed=kind.length*7919;
+ const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;};
+ const fill=(x,y,w,h,col)=>{c.fillStyle=col;c.fillRect(x*k,y*k,w*k,h*k);};
+ const region=(name,w,h,d,col,col2)=>{
+  const R=regionRect(name,w,h,d);
+  for(const key2 of['top','bottom','sideL','front','sideR','back']){
+   const r=R[key2];fill(r[0],r[1],r[2],r[3],col);
+   /* variacao pixel a pixel, sem esticar a textura */
+   for(let py=0;py<r[3];py++)for(let px=0;px<r[2];px++)
+    if(rnd()<.22)fill(r[0]+px,r[1]+py,1,1,col2);
+  }
+  return R;
+ };
+ const dims=MOB_DIMS[kind];
+ const headR=region('head',dims.head[0],dims.head[1],dims.head[2],L.skin,L.skin2);
+ region('torso',dims.torso[0],dims.torso[1],dims.torso[2],L.torso,L.torso2);
+ region('armR',dims.arm[0],dims.arm[1],dims.arm[2],L.arms,L.skin2);
+ region('armL',dims.arm[0],dims.arm[1],dims.arm[2],L.arms,L.skin2);
+ region('legR',dims.leg[0],dims.leg[1],dims.leg[2],L.legs,L.torso2);
+ region('legL',dims.leg[0],dims.leg[1],dims.leg[2],L.legs,L.torso2);
+ /* rosto na frente da cabeca (regiao front), no lugar certo do layout */
+ const f=headR.front,hw=dims.head[0],hh=dims.head[1];
+ const eyeY=f[1]+Math.floor(hh*.42),eyeW=Math.max(1,Math.round(hw*.16));
+ fill(f[0]+Math.round(hw*.16),eyeY,eyeW,Math.max(1,Math.round(hh*.16)),L.eyes);
+ fill(f[0]+hw-Math.round(hw*.16)-eyeW,eyeY,eyeW,Math.max(1,Math.round(hh*.16)),L.eyes);
+ if(kind==='creeper'){
+  fill(f[0]+3,f[1]+3,2,2,L.eyes);fill(f[0]+hw-5,f[1]+3,2,2,L.eyes);
+  fill(f[0]+3,f[1]+5,2,3,L.mouth);fill(f[0]+hw-5,f[1]+5,2,3,L.mouth);
+  fill(f[0]+3,f[1]+4,2,1,L.skin);
+ }else if(kind==='skeleton'){
+  fill(f[0]+2,f[1]+hh-3,hw-4,1,L.mouth);
+  for(let i=0;i<hw-4;i+=2)fill(f[0]+2+i,f[1]+hh-2,1,1,L.mouth);
+ }else{
+  fill(f[0]+Math.floor(hw*.36),f[1]+hh-3,Math.ceil(hw*.28),1,L.mouth);
+ }
+ if(kind==='zombie'||kind==='villager'||kind==='witch')
+  fill(headR.top[0],headR.top[1],headR.top[2],headR.top[3],L.hair);
+ const tx=new THREE.CanvasTexture(cv);
+ tx.magFilter=THREE.NearestFilter;tx.generateMipmaps=false;
+ if(THREE.SRGBColorSpace)tx.colorSpace=THREE.SRGBColorSpace;
+ skinTexCache[key]=tx;
+ return tx;
+}
+/* medidas em pixels, igual ao Minecraft (cabeca/corpo/braco/perna) */
+const MOB_DIMS={
+ zombie:{head:[8,8,8],torso:[8,12,4],arm:[4,12,4],leg:[4,12,4],size:64},
+ skeleton:{head:[8,8,8],torso:[8,12,4],arm:[4,12,4],leg:[4,12,4],size:64},
+ villager:{head:[8,8,8],torso:[8,12,4],arm:[4,12,4],leg:[4,12,4],size:64},
+ witch:{head:[8,8,8],torso:[8,12,4],arm:[4,12,4],leg:[4,12,4],size:64},
+ creeper:{head:[8,8,8],torso:[8,12,4],arm:[4,12,4],leg:[4,6,4],size:64},
+ enderman:{head:[8,8,8],torso:[8,12,4],arm:[4,30,4],leg:[4,26,4],size:64},
+ golem:{head:[8,10,8],torso:[18,14,11],arm:[4,30,6],leg:[6,20,5],size:128}
+};
+function skinPart(kind,region,dims){
+ const[w,h,d]=dims;
+ const geo=skinUV(new THREE.BoxGeometry(w*PX,h*PX,d*PX),w,h,d,region,
+  MOB_DIMS[kind].size);
+ const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial(
+  {map:skinTexture(kind,MOB_DIMS[kind].size)}));
+ mesh.userData.baseCol=0xffffff;
+ mesh.userData.pxDims=dims.slice();
+ return mesh;
+}
+function solidBox(w,h,d,color,x,y,z,parent){
+ const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),
+  new THREE.MeshBasicMaterial({color}));
+ mesh.position.set(x,y,z);mesh.userData.baseCol=color;
+ if(parent)parent.add(mesh);
+ return mesh;
+}
+/* reconstrucao dos humanoides nas medidas certas, com pivo nas juntas */
+function rebuildHumanoid(m){
+ const kind=m.kind,D=MOB_DIMS[kind];
+ if(!D)return false;
+ const g=m.g;
+ for(let i=g.children.length-1;i>=0;i--){
+  const ch=g.children[i];
+  if(ch!==g.userData.blobShadow&&ch!==m.hpBar)g.remove(ch);
+ }
+ const legH=D.leg[1]*PX,torsoH=D.torso[1]*PX;
+ const hipY=legH,shoulderY=hipY+torsoH-2*PX,neckY=hipY+torsoH;
+ const legX=(D.leg[0]/2+ (kind==='golem'?3:0))*PX;
+ const armX=(D.torso[0]/2+D.arm[0]/2)*PX;
+ const mkLimb=(region,dims,px,py)=>{
+  const pivot=new THREE.Group();
+  pivot.position.set(px,py,0);
+  const mesh=skinPart(kind,region,dims);
+  mesh.position.y=-dims[1]*PX/2; /* caixa pendurada no pivo (ombro/quadril) */
+  pivot.add(mesh);g.add(pivot);
+  return pivot;
+ };
+ /* ordem: perna esquerda, perna direita (pra fase do andar) */
+ const legL=mkLimb('legL',D.leg,-legX,hipY);
+ const legR=mkLimb('legR',D.leg,legX,hipY);
+ m.legs=kind==='creeper'
+  ?[legL,legR,mkLimb('legL',D.leg,-legX,hipY),mkLimb('legR',D.leg,legX,hipY)]
+  :[legL,legR];
+ if(kind==='creeper'){ /* 4 perninhas: frente e tras */
+  m.legs[0].position.z=2*PX;m.legs[1].position.z=2*PX;
+  m.legs[2].position.z=-2*PX;m.legs[3].position.z=-2*PX;
+ }
+ const torso=skinPart(kind,'torso',D.torso);
+ torso.position.y=hipY+torsoH/2;g.add(torso);
+ m.torso=torso;
+ const armL=mkLimb('armL',D.arm,-armX,shoulderY);
+ const armR=mkLimb('armR',D.arm,armX,shoulderY);
+ m.arms=[armL,armR];g.userData.arms=m.arms;
+ if(kind==='villager'){
+  /* bracos cruzados na frente, igual ao aldeao */
+  armL.visible=armR.visible=false;
+  const crossed=solidBox(.55,.17,.2,0x6b4a2f,0,neckY-5*PX,4*PX,g);
+  m.crossedArms=crossed;
+  solidBox(.56,.3,.28,0x54381f,0,hipY+1*PX,0,g); /* barra do manto */
+ }
+ if(kind==='skeleton'){
+  const bow=solidBox(.06,.85,.06,0x7a5233,0,-D.arm[1]*PX+.1,4*PX,armR);
+  bow.rotation.z=.25;m.bow=bow;
+ }
+ if(kind==='witch'){
+  m.g.userData.potion=solidBox(.18,.24,.18,0xe23b5e,0,-D.arm[1]*PX,4*PX,armR);
+ }
+ /* cabeca num pivo no pescoco: olhar gira so ela */
+ const headPivot=new THREE.Group();
+ headPivot.position.y=neckY;g.add(headPivot);
+ const head=skinPart(kind,'head',D.head);
+ head.position.y=D.head[1]*PX/2;headPivot.add(head);
+ if(kind==='villager'||kind==='witch'){
+  solidBox(.14,.3,.14,0xc89468,0,2*PX,(D.head[2]/2+1)*PX,headPivot); /* nariz */
+ }
+ if(kind==='witch'){
+  solidBox(.44,.34,.44,0x38204f,0,D.head[1]*PX+.17,0,headPivot);
+  solidBox(.3,.3,.3,0x2c1a42,0,D.head[1]*PX+.47,0,headPivot);
+ }
+ if(kind==='golem'){
+  solidBox(.14,.34,.14,0xc8c8c8,0,2*PX,(D.head[2]/2+1)*PX,headPivot);
+  solidBox(.3,.5,.06,0x4a8c26,-5*PX,hipY+torsoH-4*PX,(D.torso[2]/2+.5)*PX,g);
+ }
+ m.head=head;m.headPivot=headPivot;m.headBaseRotX=0;
+ m.modelV11=true;
+ if(typeof applyMobFace==='function')applyMobFace(m);
+ return true;
+}
+/* ---------- pivo generico pros outros mobs (quadrupedes etc.) ---------- */
+function pivotize(m){
+ if(m.modelV11||m.pivotized)return;
+ m.pivotized=true;
+ const g=m.g;
+ const wrap=(mesh,pivotPos)=>{
+  if(!mesh||mesh.parent!==g)return mesh;
+  const pivot=new THREE.Group();
+  pivot.position.copy(pivotPos);
+  const rel=mesh.position.clone().sub(pivotPos);
+  g.remove(mesh);mesh.position.copy(rel);pivot.add(mesh);g.add(pivot);
+  pivot.userData.mesh=mesh;
+  return pivot;
+ };
+ /* pernas: pivo no topo da caixa (quadril), nao no centro */
+ m.legs=(m.legs||[]).map(leg=>{
+  if(!leg||!leg.geometry||!leg.geometry.parameters)return leg;
+  const h=leg.geometry.parameters.height||0;
+  if(Math.abs(leg.rotation.z)>.3||Math.abs(leg.rotation.x)>.3){
+   /* aranha/tartaruga: pivo na junta com o corpo */
+   const sx=Math.sign(leg.position.x)||1;
+   return wrap(leg,new THREE.Vector3(sx*.35,leg.position.y+.12,leg.position.z));
+  }
+  return wrap(leg,new THREE.Vector3(leg.position.x,leg.position.y+h/2,leg.position.z));
+ });
+ /* bracos que sobraram (nao-humanoides) */
+ if(g.userData.arms)g.userData.arms=g.userData.arms.map(arm=>{
+  if(!arm||!arm.geometry||!arm.geometry.parameters)return arm;
+  const h=arm.geometry.parameters.height||0;
+  return wrap(arm,new THREE.Vector3(arm.position.x,arm.position.y+h/2,arm.position.z));
+ });
+ m.arms=g.userData.arms||m.arms||[];
+ /* asas: pivo na raiz, perto do corpo */
+ const wings=g.userData.wings||m.wings;
+ if(wings){
+  const wrapped=wings.map(w=>{
+   if(!w||w.parent!==g)return w;
+   const sx=Math.sign(w.position.x)||1;
+   return wrap(w,new THREE.Vector3(sx*.14,w.position.y,w.position.z));
+  });
+  g.userData.wings=wrapped;if(m.wings)m.wings=wrapped;
+ }
+ /* cabeca: pivo no pescoco, com olhos/nariz/orelhas junto */
+ if(m.head&&m.head.parent===g&&m.head.geometry&&m.head.geometry.parameters){
+  const hp=m.head.geometry.parameters;
+  const neck=new THREE.Vector3(m.head.position.x,
+   m.head.position.y-(hp.height||.5)/2,m.head.position.z);
+  const headMesh=m.head;
+  const details=g.children.filter(ch=>ch!==headMesh&&ch.isMesh&&
+   !(m.legs||[]).includes(ch)&&!(m.arms||[]).includes(ch)&&
+   Math.abs(ch.position.x-headMesh.position.x)<(hp.width||.5)/2+.22&&
+   Math.abs(ch.position.z-headMesh.position.z)<(hp.depth||.5)/2+.3&&
+   ch.position.y>neck.y-.06&&
+   ch.position.y<headMesh.position.y+(hp.height||.5)/2+.42);
+  const pivot=wrap(headMesh,neck);
+  for(const d of details){
+   const rel=d.position.clone().sub(neck);
+   g.remove(d);d.position.copy(rel);pivot.add(d);
+  }
+  m.headPivot=pivot;m.headBaseRotX=headMesh.rotation.x||0;
+ }
+}
+/* ---------- som posicional ---------- */
+let sndPos=null;
+function posGainPan(x,y,z){
+ const dx=x-player.pos.x,dy=y-(player.pos.y+1.62),dz=z-player.pos.z;
+ const dist=Math.hypot(dx,dy,dz);
+ const gain=1/(1+dist*.16);
+ let pan=0;
+ if(dist>.01){
+  const rightX=Math.cos(player.yaw),rightZ=-Math.sin(player.yaw);
+  pan=Math.max(-1,Math.min(1,(dx*rightX+dz*rightZ)/dist));
+ }
+ return{dist,gain:Math.max(0,Math.min(1,gain)),pan};
+}
+function sndOut(ac,vol){
+ if(!sndPos)return{node:ac.destination,vol};
+ const{gain,pan}=posGainPan(sndPos.x,sndPos.y,sndPos.z);
+ const g=ac.createGain();g.gain.value=1;
+ let node=g;
+ if(ac.createStereoPanner){
+  const p=ac.createStereoPanner();p.pan.value=pan;
+  g.connect(p);p.connect(ac.destination);node=g;
+ }else g.connect(ac.destination);
+ return{node,vol:vol*gain};
+}
+function playAt(x,y,z,fn){
+ const prev=sndPos;sndPos={x,y,z};
+ try{return fn();}finally{sndPos=prev;}
+}
+const _tone=tone,_noiseBurst=noiseBurst;
+tone=function(freq,dur,type,vol,slide,delay){
+ if(!sndPos)return _tone(freq,dur,type,vol,slide,delay);
+ const ac=audio();if(!ac)return;
+ const t0=ac.currentTime+(delay||0);
+ const o=ac.createOscillator(),g=ac.createGain();
+ o.type=type||'sine';o.frequency.setValueAtTime(freq,t0);
+ if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,freq+slide),t0+dur);
+ const out=sndOut(ac,vol||.12);
+ g.gain.setValueAtTime(out.vol,t0);
+ g.gain.exponentialRampToValueAtTime(.001,t0+dur);
+ o.connect(g);g.connect(out.node);o.start(t0);o.stop(t0+dur);
+};
+noiseBurst=function(dur,freq,vol){
+ if(!sndPos)return _noiseBurst(dur,freq,vol);
+ const ac=audio();if(!ac)return;
+ const n=Math.floor(ac.sampleRate*dur),buf=ac.createBuffer(1,n,ac.sampleRate),
+       d=buf.getChannelData(0);
+ for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n);
+ const src=ac.createBufferSource();src.buffer=buf;
+ const f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=freq;
+ const g=ac.createGain(),out=sndOut(ac,vol);
+ g.gain.value=out.vol;
+ src.connect(f);f.connect(g);g.connect(out.node);src.start();
+};
+/* eventos com posicao: dano/morte do mob, explosao, quebrar bloco */
+const _hurtMobV11=hurtMob;
+hurtMob=function(m,dmg,dirX,dirZ,opts){
+ if(!m||!m.g)return _hurtMobV11(m,dmg,dirX,dirZ,opts);
+ const p=m.g.position;
+ return playAt(p.x,p.y+.8,p.z,()=>_hurtMobV11(m,dmg,dirX,dirZ,opts));
+};
+const _explodeV11=explode;
+explode=function(cx,cy,cz,radius,sourceMsg){
+ return playAt(cx,cy,cz,()=>_explodeV11(cx,cy,cz,radius,sourceMsg));
+};
+const _doBreakV11=doBreak;
+doBreak=function(hit){
+ if(!hit)return _doBreakV11(hit);
+ return playAt(hit.x+.5,hit.y+.5,hit.z+.5,()=>_doBreakV11(hit));
+};
+/* ---------- animacao: andar alternado + olhar com a cabeca ---------- */
+function limbSwing(phase,amp){
+ /* perna esquerda e braco direito juntos (pra frente ao mesmo tempo) */
+ return{legL:Math.sin(phase)*amp,legR:Math.sin(phase+Math.PI)*amp,
+  armR:Math.sin(phase)*amp,armL:Math.sin(phase+Math.PI)*amp};
+}
+/* chapeu da profissao no pivo da cabeca (acompanha o olhar) */
+villagerLook=function(m){
+ if(!m.prof)m.prof='fazendeiro';
+ const col=PROF_LOOK[m.prof]||0xe8c832;
+ const parent=m.headPivot||m.g;
+ const hy=m.headPivot?8*PX+.03:2.03;
+ solidBox(.56,.16,.56,col,0,hy,0,parent);
+ solidBox(.3,.3,.06,col,0,1.28,4*PX,m.g);
+ m.g.traverse(o=>{
+  if(o.material&&o.material.color&&o.userData.baseCol===undefined)
+   o.userData.baseCol=o.material.color.getHex();
+ });
+};
+const _makeMobV11=makeMob;
+makeMob=function(kind,x,z){
+ const m=_makeMobV11(kind,x,z);
+ if(m){
+  if(!rebuildHumanoid(m))pivotize(m);
+  m.animPhase=m.animPhase||Math.random()*6;
+  m.prevPos11=m.g.position.clone();
+  m.voiceT2=3+Math.random()*8;
+ }
+ return m;
+};
+const MOB_VOICE={horse:()=>sNeigh(),donkey:()=>sNeigh(),cat:()=>sMeow(),
+ bee:()=>sBuzz(),golem:()=>sClank(),enderman:()=>sEnder(),witch:()=>sWitch(),
+ slime:()=>sSlime(),fox:()=>sFox(),rabbit:()=>sRabbit(),squid:()=>sSplash(),
+ turtle:()=>sSplash(),zombie:()=>sGroan(),pig:()=>tone(300,.13,'square',.06,-160),
+ cow:()=>tone(210,.3,'sawtooth',.05,-80),sheep:()=>tone(560,.22,'sawtooth',.04,140),
+ chicken:()=>tone(1150,.09,'square',.04,-500),wolf:()=>tone(700,.16,'square',.05,-320),
+ villager:()=>tone(420,.18,'triangle',.06,-140),spider:()=>noiseBurst(.14,1800,.07),
+ skeleton:()=>noiseBurst(.12,2600,.08),creeper:()=>noiseBurst(.2,4200,.05)};
+const _updateMobsV11=updateMobs;
+updateMobs=function(dt,t){
+ /* desliga a voz antiga (sem posicao); a nova sai daqui, posicional */
+ for(const m of mobs)if(m.voiceT!==undefined)m.voiceT=9999;
+ _updateMobsV11(dt,t);
+ const playing=G.state==='playing';
+ for(const m of[...mobs]){
+  if(!m.g)continue;
+  if(!m.modelV11&&!m.pivotized){if(!rebuildHumanoid(m))pivotize(m);}
+  const p=m.g.position;
+  if(!m.prevPos11)m.prevPos11=p.clone();
+  const moved=Math.hypot(p.x-m.prevPos11.x,p.z-m.prevPos11.z);
+  const speedNow=dt>0?moved/dt:0;
+  m.animPhase=(m.animPhase||0)+moved*2.35;
+  const amp=Math.max(0,Math.min(.85,speedNow*.34));
+  const sw=limbSwing(m.animPhase,amp);
+  const idle=Math.max(0,1-dt*8);
+  const legs=m.legs||[];
+  if(m.kind==='spider'){
+   legs.forEach((l,j)=>{l.rotation.y=moved>.002?
+    Math.sin(m.animPhase+(j%2)*Math.PI)*.38:l.rotation.y*idle;});
+  }else if(!['turtle','squid','cart'].includes(m.kind)){
+   if(legs.length===2){
+    legs[0].rotation.x=moved>.002?sw.legL:legs[0].rotation.x*idle;
+    legs[1].rotation.x=moved>.002?sw.legR:legs[1].rotation.x*idle;
+   }else if(legs.length>=4){
+    /* quadrupede: pares diagonais juntos */
+    const off=[0,Math.PI,Math.PI,0];
+    legs.forEach((l,j)=>{l.rotation.x=moved>.002?
+     Math.sin(m.animPhase+off[j%4])*amp:l.rotation.x*idle;});
+   }
+  }
+  const arms=m.arms||[];
+  if(arms.length===2&&m.kind!=='villager'){
+   if(m.kind==='zombie'){
+    const bob=Math.sin(m.animPhase)*.07;
+    arms[0].rotation.x=-Math.PI/2+bob;arms[1].rotation.x=-Math.PI/2-bob;
+   }else if(m.kind==='skeleton'){
+    arms[0].rotation.x=-1.15;arms[1].rotation.x=-1.35;
+   }else if(m.kind==='witch'){
+    arms[0].rotation.x=-.85+Math.sin(t*2+m.phase)*.08;
+    arms[1].rotation.x=-.85-Math.sin(t*2+m.phase)*.08;
+   }else if(moved>.002){
+    arms[0].rotation.x=sw.armL*(m.kind==='golem'?.7:1);
+    arms[1].rotation.x=sw.armR*(m.kind==='golem'?.7:1);
+   }else{
+    arms[0].rotation.x=arms[0].rotation.x*idle+Math.sin(t*1.6+m.phase)*.05;
+    arms[1].rotation.x=arms[1].rotation.x*idle+Math.sin(t*1.6+m.phase+1)*.05;
+   }
+  }
+  /* olhar pro jogador: so a cabeca gira (corpo vira suave no visYaw) */
+  if(m.headPivot){
+   const dxp=player.pos.x-p.x,dzp=player.pos.z-p.z;
+   const distP=Math.hypot(dxp,dzp);
+   const eyeY=p.y+(MOB_SIZE[m.kind]?MOB_SIZE[m.kind][1]*.88:1.4);
+   let targetY=0,targetX=m.headBaseRotX||0;
+   const range=HOSTILE.has(m.kind)?16:8;
+   if(playing&&!G.dead&&distP<range&&distP>.4){
+    const wantYaw=Math.atan2(dxp,dzp);
+    targetY=Math.max(-.95,Math.min(.95,angDiff(wantYaw,m.visYaw||m.yaw)));
+    const dy=(player.pos.y+1.62)-eyeY;
+    targetX=(m.headBaseRotX||0)-Math.max(-.6,Math.min(.6,Math.atan2(dy,distP)));
+   }else if(!HOSTILE.has(m.kind)&&moved<=.002&&
+     !['bee','bat','fish','squid','boat','cart'].includes(m.kind)){
+    /* pastando: abaixa a cabeca de vez em quando */
+    targetX=(m.headBaseRotX||0)+Math.max(0,Math.sin(t*.55+m.phase))*.55;
+   }
+   const k=Math.min(1,dt*7);
+   m.headPivot.rotation.y+=(targetY-m.headPivot.rotation.y)*k;
+   m.headPivot.rotation.x+=(targetX-m.headPivot.rotation.x)*k;
+  }
+  /* voz posicional: mais alta de perto, some de longe, lado certo */
+  m.voiceT2=(m.voiceT2===undefined?4:m.voiceT2)-dt;
+  if(m.voiceT2<=0){
+   m.voiceT2=5+Math.random()*9;
+   const distP=Math.hypot(player.pos.x-p.x,player.pos.z-p.z);
+   const voice=MOB_VOICE[m.kind];
+   if(playing&&voice&&distP<24)
+    playAt(p.x,p.y+.8,p.z,voice);
+  }
+  m.prevPos11.copy(p);
+ }
+};
+/* salvar tambem ao sair/esconder a pagina (posicao, inventario, edicoes) */
+addEventListener('pagehide',()=>{if(window.__v9&&window.__v9.autoSave)window.__v9.autoSave();});
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&window.__v9&&window.__v9.autoSave)window.__v9.autoSave();
+});
+window.__v11={MOB_DIMS,SKIN_REGION,regionRect,limbSwing,posGainPan,
+ jumpHeight:(8.06*8.06)/(2*26),rebuildHumanoid,pivotize};
+})();
+
 /* ---------- Início: mundo aleatório atrás do menu ---------- */
 const splashes=['Mundo infinito!','Vilas completas!','Cavernas gigantes!','Diamante nas profundezas!',
  'Feito para o Adão!','Monte num cavalo!','Não olhe pro enderman!','Toque o sino da vila!','Exporte seu mundo!','Portão de cerca!','Suba no andaime!','Farol que cura!'];

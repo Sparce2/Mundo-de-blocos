@@ -33,6 +33,16 @@ cama, redstone funcional e mais de 1.000 blocos e itens.
 No menu de pausa: distância de renderização em chunks (4/6/8/12),
 campo de visão (padrão 70°), qualidade gráfica e sombras dos mobs.
 
+## Mobs no formato do Minecraft
+
+Humanoides feitos de caixas nas medidas certas (cabeça 8×8×8, corpo
+8×12×4, braços e pernas 4×12×4, em pixels/16 de bloco), textura
+64×64 estilo skin com cada parte no seu lugar do layout, pivô no
+ombro e no quadril para andar sem sair do lugar, cabeça que gira
+para olhar o jogador sem virar o corpo todo e hitbox separada do
+modelo (zumbi 0,6 × 1,95). O som dos mobs e dos eventos é
+posicional: fica mais alto de perto e sai do lado certo.
+
 ## Créditos das texturas
 
 - **Slim Textures** (pacote principal dos blocos, atlas otimizado)
